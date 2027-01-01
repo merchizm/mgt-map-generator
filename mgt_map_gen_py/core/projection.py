@@ -31,6 +31,10 @@ class LonLatProjection:
     def params(self):
         return {"type": "lonlat", "units": "degrees"}
 
+    def declaration(self):
+        """`projection` in metadata.json, as the game engine reads it: an object means projected coordinates."""
+        return self.name
+
     def forward_xy(self, lon, lat):
         return np.asarray(lon, float), np.asarray(lat, float)
 
@@ -93,6 +97,17 @@ class LambertConformalConic(LonLatProjection):
             "yAxis": "north",
         }
 
+    def declaration(self):
+        return {
+            "kind": "lcc",
+            "units": "km",
+            "lon0": self.lon0,
+            "lat0": self.lat0,
+            "lat1": self.lat1,
+            "lat2": self.lat2,
+            "radiusMeters": self.radius * 1000,
+        }
+
     def forward_xy(self, lon, lat):
         lon, lat = np.asarray(lon, float), np.asarray(lat, float)
         rho = self.radius * self.f / np.tan(np.pi / 4 + np.radians(lat) / 2) ** self.n
@@ -132,11 +147,38 @@ class LambertConformalConic(LonLatProjection):
         return WORK_KM
 
 
+class Equirectangular(LambertConformalConic):
+    """Spherical equirectangular in km for areas a cone cannot fit: the world and anything astride the equator."""
+
+    def __init__(self, bbox, radius_km=EARTH_RADIUS_KM):
+        self.name = "equirectangular"
+        self.radius = radius_km
+        self.lon0, self.lat0 = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
+        # True scale at the average distance from the equator of the covered latitudes.
+        self.lat1 = self.lat2 = float(np.abs(np.linspace(bbox[1], bbox[3], 181)).mean())
+        self.kx, self.ky = radius_km * math.cos(math.radians(self.lat1)), radius_km
+
+    def params(self):
+        return {**super().params(), "type": "equirectangular"}
+
+    def declaration(self):
+        return {**super().declaration(), "kind": "equirectangular"}
+
+    def forward_xy(self, lon, lat):
+        return np.radians(np.asarray(lon, float) - self.lon0) * self.kx, np.radians(np.asarray(lat, float) - self.lat0) * self.ky
+
+    def inverse_xy(self, x, y):
+        return self.lon0 + np.degrees(np.asarray(x, float) / self.kx), self.lat0 + np.degrees(np.asarray(y, float) / self.ky)
+
+
 def build_projection(mode, bbox_ll):
     if mode in (None, "", "lcc"):
         if [float(v) for v in bbox_ll] == [float(v) for v in EUROPE_BBOX]:
             # Standard parallels hugging where the cities are (35-65N) keep scale ~1 for the whole game map.
             return LambertConformalConic(20.0, 52.0, 35.0, 65.0, "lcc-europe")
+        # A cone degenerates around the equator and tears very wide maps apart.
+        if abs(bbox_ll[1] + bbox_ll[3]) / 2 < 20 or bbox_ll[2] - bbox_ll[0] > 170:
+            return Equirectangular(bbox_ll)
         return LambertConformalConic.for_bbox(bbox_ll, "lcc-custom")
     if mode == "lonlat":
         return LonLatProjection()

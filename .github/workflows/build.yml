@@ -20,8 +20,15 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt pyinstaller pillow
+      - run: python -m unittest discover tests
       # Windows wants ';' as the --add-data separator.
       - run: pyinstaller --onefile --noconfirm --windowed --name mgt-map-gen --paths . --icon assets/icon.png --add-data "mgt_map_gen_py/ui/icons;mgt_map_gen_py/ui/icons" packaging/launcher.py
+      - name: Smoke test (must still be running after 15 s)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist/mgt-map-gen.exe -PassThru
+          if ($p.WaitForExit(15000)) { throw "exited early with code $($p.ExitCode)" }
+          taskkill /F /T /PID $p.Id
       - run: mv dist/mgt-map-gen.exe MGT-Map-Generator-windows-x64.exe
         shell: bash
       - uses: actions/upload-artifact@v4
@@ -44,6 +51,7 @@ jobs:
           libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0
           libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
       - run: pip install -r requirements.txt pyinstaller pillow
+      - run: python -m unittest discover tests
       - run: pyinstaller $PYINSTALLER_ARGS packaging/launcher.py
       - name: Smoke test (must still be running after 15 s)
         run: |

@@ -5,6 +5,7 @@ import math
 import unicodedata
 from pathlib import Path
 
+import shapely
 from shapely.geometry import GeometryCollection, LineString, MultiLineString, MultiPoint, MultiPolygon, Point, Polygon, box, mapping, shape
 from shapely.ops import linemerge, nearest_points, unary_union
 from shapely.validation import make_valid
@@ -359,13 +360,17 @@ def line_length_km(geom):
     return geom.length * 111.195 * max(math.cos(lat), 0.05)
 
 
-def representative_point(geom, preferred=None):
-    if preferred is not None and geom.contains(preferred):
-        return preferred
-    try:
-        return geom.representative_point()
-    except Exception:
-        return geom.centroid
+def settlement_point(geom):
+    """The spot closest to the middle of a region that still keeps clear of lakes, coast and borders.
+
+    Lakes are holes in the region. "Clear" is half the distance the roomiest spot has, so the plain
+    centroid is used wherever it is already good enough.
+    """
+    part = max(shapely.get_parts(geom), key=lambda p: p.area)
+    room = shapely.maximum_inscribed_circle(part).length
+    core = part.buffer(-0.5 * room)
+    centroid = part.centroid
+    return centroid if core.contains(centroid) else nearest_points(core, centroid)[0]
 
 
 def sanitize_map_key(value):
